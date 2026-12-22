@@ -1,0 +1,44 @@
+import csv
+import hashlib
+import sys
+from datetime import datetime, timezone
+
+OUTPUT_FILE = "audit_log.csv"
+
+
+def compute_row_hash(prev_hash: str, raw_line: str) -> str:
+    payload = f"{prev_hash}|{raw_line}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def run_from_serial(port: str, baud: int = 9600) -> None:
+    import serial  # pip install pyserial
+
+    prev_hash = "GENESIS"
+    with serial.Serial(port, baud, timeout=1) as ser, open(
+        OUTPUT_FILE, "a", newline="", encoding="utf-8"
+    ) as f:
+        writer = csv.writer(f)
+        if f.tell() == 0:
+            writer.writerow(
+                ["UTC_TIME", "RAW_EVENT", "PREV_HASH", "ROW_HASH"]
+            )
+
+        print(f"Listening on {port} @ {baud}... Logging to {OUTPUT_FILE}")
+        while True:
+            line = ser.readline().decode("utf-8", errors="ignore").strip()
+            if not line or not line[0].isdigit():
+                continue
+            utc_now = datetime.now(timezone.utc).isoformat()
+            row_hash = compute_row_hash(prev_hash, line)
+            writer.writerow([utc_now, line, prev_hash, row_hash])
+            f.flush()
+            print(f"[{utc_now}] {line} | hash={row_hash[:12]}...")
+            prev_hash = row_hash
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: python audit_logger.py COM3")
+        sys.exit(1)
+    run_from_serial(sys.argv[1])
